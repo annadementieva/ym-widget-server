@@ -37,8 +37,9 @@ async def _poll_user(user: User, session) -> None:
         # Не смогли получить — оставляем старые данные, просто обновляем время опроса
         return
 
-    # Трек изменился?
-    track_changed = np.track_id != track.track_id
+    # Трек изменился? (не считаем "изменением" первый опрос после рестарта)
+    had_previous = np.track_id is not None
+    track_changed = had_previous and np.track_id != track.track_id
 
     np.track_id = track.track_id
     np.track_title = track.title
@@ -46,8 +47,7 @@ async def _poll_user(user: User, session) -> None:
     np.album = track.album
     np.cover_url = track.cover_url
     np.duration_ms = track.duration_ms
-    # played_at обновляем только при смене трека — это момент "начал слушать"
-    # ЯМ не возвращает точное время, поэтому используем now
+    # played_at обновляем только при реальной смене трека
     if track_changed:
         np.played_at = now
         logger.info(f"[{user.yandex_uid}] новый трек: {track.artist} — {track.title}")
