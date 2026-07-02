@@ -4,13 +4,32 @@ from sqlalchemy.orm import DeclarativeBase
 
 from app.config import settings
 
-# Создаём папку для БД если нет
-os.makedirs("data", exist_ok=True)
+
+def _resolve_db_url(url: str) -> str:
+    """
+    Railway даёт postgres:// или postgresql:// — конвертируем в asyncpg-совместимый URL.
+    Для локального SQLite оставляем как есть.
+    """
+    if url.startswith("postgres://"):
+        url = url.replace("postgres://", "postgresql+asyncpg://", 1)
+    elif url.startswith("postgresql://"):
+        url = url.replace("postgresql://", "postgresql+asyncpg://", 1)
+    return url
+
+
+_db_url = _resolve_db_url(settings.DATABASE_URL)
+_is_sqlite = _db_url.startswith("sqlite")
+
+# Для локальной разработки с SQLite создаём папку
+if _is_sqlite:
+    os.makedirs("data", exist_ok=True)
+
+_connect_args = {"check_same_thread": False} if _is_sqlite else {}
 
 engine = create_async_engine(
-    settings.DATABASE_URL,
+    _db_url,
     echo=False,
-    connect_args={"check_same_thread": False},
+    connect_args=_connect_args,
 )
 
 AsyncSessionLocal = async_sessionmaker(
