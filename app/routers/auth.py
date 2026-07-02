@@ -17,8 +17,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
 from app.deps import create_access_token, get_current_user
-from app.models import User
-from app.schemas import FcmTokenUpdate, LoginRequest, MessageResponse, TokenResponse, UserInfo
+from app.models import NowPlaying, User
+from app.schemas import FcmTokenUpdate, LoginRequest, MessageResponse, NowPlayingInfo, TokenResponse, UserInfo
 from app.services.yandex_music import get_user_info
 
 logger = logging.getLogger(__name__)
@@ -86,3 +86,42 @@ async def update_fcm_token(
 async def get_me(current_user: User = Depends(get_current_user)):
     """Получить информацию о текущем пользователе."""
     return current_user
+
+
+@router.get("/me/now-playing", response_model=NowPlayingInfo | None)
+async def get_me_now_playing(
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Что сейчас играет у самого пользователя."""
+    from datetime import datetime, timezone
+    from app.config import settings
+
+    result = await db.execute(
+        select(NowPlaying).where(NowPlaying.user_id == current_user.id)
+    )
+    np = result.scalar_one_or_none()
+
+    if not np or not np.track_id:
+        return None
+
+    played_at = np.played_at
+    if played_at and played_at.tzinfo is None:
+        played_at = played_at.replace(tzinfo=timezone.utc)
+
+    now = datetime.now(timezone.utc)
+    is_online = (
+        played_at is not None
+        and (now - played_at).total_seconds() <= settings.ONLINE_THRESHOLD_SECONDS
+    )
+
+    return NowPlayingInfo(
+        track_id=np.track_id,
+        track_title=np.track_title,
+        artist=np.artist,
+        album=np.album,
+        cover_url=np.cover_url,
+        duration_ms=np.duration_ms,
+        played_at=played_at,
+        is_online=is_online,
+    )
