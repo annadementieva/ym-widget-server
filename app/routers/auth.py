@@ -58,7 +58,7 @@ async def device_flow_poll(body: DeviceFlowPollRequest):
             "https://oauth.yandex.ru/token",
             data={
                 "grant_type": "device_code",
-                "device_code": body.device_code,
+                "code": body.device_code,        # Яндекс ждёт "code", не "device_code"
                 "client_id": _ym_client_id(),
                 "client_secret": _ym_client_secret(),
             },
