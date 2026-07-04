@@ -5,6 +5,10 @@ from pydantic import BaseModel
 
 # ───────────────────────── Auth ─────────────────────────
 
+class DeviceFlowPollRequest(BaseModel):
+    device_code: str
+
+
 class LoginRequest(BaseModel):
     """
     Клиент получает yandex_uid ЛОКАЛЬНО (вызывая ЯМ API сам),

@@ -13,6 +13,7 @@ import hashlib
 import logging
 from datetime import datetime, timezone
 
+import httpx
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -20,17 +21,51 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import settings
 from app.database import get_db
 from app.deps import create_access_token, get_current_user
-from app.models import NowPlaying, Reaction, User
+from app.models import Friendship, NowPlaying, Reaction, User
 from app.schemas import (
-    FcmTokenUpdate, LoginRequest, MessageResponse,
+    DeviceFlowPollRequest, FcmTokenUpdate, LoginRequest, MessageResponse,
     NowPlayingInfo, NowPlayingPushRequest, ReactionInfo, TokenResponse, UserInfo,
 )
-from app.models import Friendship
 from app.services import fcm
+
+YANDEX_CLIENT_ID = "23cabbbdc6cd418abb4b39c32c41195d"
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/auth", tags=["auth"])
 
+
+# ── Device Flow прокси (oauth.yandex.ru недоступен с мобильных сетей РФ) ────
+
+@router.post("/device-flow/start")
+async def device_flow_start():
+    """Прокси к oauth.yandex.ru/device/code — Railway доступен, мобильная сеть — нет."""
+    async with httpx.AsyncClient(timeout=15) as client:
+        resp = await client.post(
+            "https://oauth.yandex.ru/device/code",
+            data={"client_id": YANDEX_CLIENT_ID},
+        )
+    if not resp.is_success:
+        raise HTTPException(status_code=502, detail=f"Yandex OAuth error: {resp.text}")
+    return resp.json()
+
+
+@router.post("/device-flow/poll")
+async def device_flow_poll(body: DeviceFlowPollRequest):
+    """Прокси к oauth.yandex.ru/token — возвращает токен или authorization_pending."""
+    async with httpx.AsyncClient(timeout=15) as client:
+        resp = await client.post(
+            "https://oauth.yandex.ru/token",
+            data={
+                "grant_type": "device_code",
+                "device_code": body.device_code,
+                "client_id": YANDEX_CLIENT_ID,
+            },
+        )
+    # Возвращаем JSON как есть — клиент сам разберёт access_token vs error
+    return resp.json()
+
+
+# ─────────────────────────────────────────────────────────────────────────────
 
 def _hash_token(device_token: str) -> str:
     return hashlib.sha256(device_token.encode()).hexdigest()
