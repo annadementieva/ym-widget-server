@@ -9,6 +9,15 @@ class Settings(BaseSettings):
     POLLING_INTERVAL_SECONDS: int = 60
     ONLINE_THRESHOLD_SECONDS: int = 300  # 5 минут
 
+    # Uid-ы, которым разрешено добавлять друзей даже если те ещё не установили приложение.
+    # Задаётся в Railway как ADMIN_YANDEX_UIDS=123456789,987654321
+    ADMIN_YANDEX_UIDS: str = ""
+
+    def is_admin(self, yandex_uid: str) -> bool:
+        if not self.ADMIN_YANDEX_UIDS:
+            return False
+        return yandex_uid in {uid.strip() for uid in self.ADMIN_YANDEX_UIDS.split(",")}
+
     class Config:
         env_file = ".env"
 
