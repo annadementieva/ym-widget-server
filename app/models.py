@@ -1,5 +1,5 @@
 from datetime import datetime
-from sqlalchemy import BigInteger, DateTime, ForeignKey, String, func
+from sqlalchemy import BigInteger, DateTime, ForeignKey, String, UniqueConstraint, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base
@@ -15,8 +15,9 @@ class User(Base):
     display_name: Mapped[str] = mapped_column(String(256), nullable=True)
     avatar_url: Mapped[str] = mapped_column(String(512), nullable=True)
 
-    # Токен Яндекс Музыки — используем для опроса API
-    ym_token: Mapped[str] = mapped_column(String(512))
+    # Хеш device_token — устройство идентифицирует себя UUID'ом, сервер хранит только хеш
+    # YM-токен на сервере НЕ хранится — токен остаётся только на устройстве пользователя
+    device_token_hash: Mapped[str] = mapped_column(String(128), nullable=True)
 
     # FCM-токен устройства — для пуш-уведомлений на виджет
     fcm_token: Mapped[str] = mapped_column(String(512), nullable=True)
@@ -39,9 +40,7 @@ class Friendship(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
 
-    # Кто добавил
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
-    # Кого добавил (отслеживаемый друг)
     friend_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
 
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
@@ -51,7 +50,7 @@ class Friendship(Base):
 
 
 class NowPlaying(Base):
-    """Последний известный трек пользователя."""
+    """Последний известный трек пользователя — пушится самим устройством."""
     __tablename__ = "now_playing"
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -64,9 +63,25 @@ class NowPlaying(Base):
     cover_url: Mapped[str] = mapped_column(String(1024), nullable=True)
     duration_ms: Mapped[int] = mapped_column(BigInteger, nullable=True)
 
-    # Когда последний раз трек изменился
     played_at: Mapped[datetime] = mapped_column(DateTime, nullable=True)
-    # Когда последний раз мы успешно опросили ЯМ
-    polled_at: Mapped[datetime] = mapped_column(DateTime, nullable=True)
+    pushed_at: Mapped[datetime] = mapped_column(DateTime, nullable=True)  # когда устройство последний раз пушило
 
     user: Mapped["User"] = relationship(back_populates="now_playing")
+
+
+class Reaction(Base):
+    """Реакция (❤️ или 💔) одного пользователя на текущий трек другого."""
+    __tablename__ = "reactions"
+    __table_args__ = (
+        UniqueConstraint("sender_id", "receiver_id", "track_id", name="uq_reaction"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    sender_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    receiver_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    track_id: Mapped[str] = mapped_column(String(64))
+    emoji: Mapped[str] = mapped_column(String(8))
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+    sender: Mapped["User"] = relationship(foreign_keys=[sender_id])
+    receiver: Mapped["User"] = relationship(foreign_keys=[receiver_id])

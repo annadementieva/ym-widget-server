@@ -13,13 +13,14 @@ from sqlalchemy.orm import selectinload
 from app.config import settings
 from app.database import get_db
 from app.deps import get_current_user
-from app.models import Friendship, NowPlaying, User
+from app.models import Friendship, NowPlaying, Reaction, User
 from app.schemas import (
     AddFriendRequest,
     FriendNowPlaying,
     FriendsNowResponse,
     MessageResponse,
     NowPlayingInfo,
+    ReactionInfo,
     UserInfo,
 )
 
@@ -134,7 +135,6 @@ async def get_friends_now(
         now_playing_info = None
 
         if np and np.track_id:
-            # Считаем "онлайн" если трек играл не позже N секунд назад
             played_at = np.played_at
             if played_at and played_at.tzinfo is None:
                 played_at = played_at.replace(tzinfo=timezone.utc)
@@ -142,6 +142,29 @@ async def get_friends_now(
             is_online = (
                 played_at is not None
                 and (now - played_at).total_seconds() <= threshold_seconds
+            )
+
+            # Реакции на текущий трек друга
+            rx_result = await db.execute(
+                select(Reaction, User)
+                .join(User, User.id == Reaction.sender_id)
+                .where(
+                    Reaction.receiver_id == friend.id,
+                    Reaction.track_id == np.track_id,
+                )
+            )
+            rx_rows = rx_result.all()
+            reactions = [
+                ReactionInfo(
+                    emoji=r.emoji,
+                    sender_yandex_uid=u.yandex_uid,
+                    sender_display_name=u.display_name,
+                )
+                for r, u in rx_rows
+            ]
+            my_reaction = next(
+                (r.emoji for r, u in rx_rows if r.sender_id == current_user.id),
+                None,
             )
 
             now_playing_info = NowPlayingInfo(
@@ -154,6 +177,9 @@ async def get_friends_now(
                 played_at=played_at,
                 is_online=is_online,
             )
+        else:
+            reactions = []
+            my_reaction = None
 
         items.append(
             FriendNowPlaying(
@@ -164,6 +190,8 @@ async def get_friends_now(
                     avatar_url=friend.avatar_url,
                 ),
                 now_playing=now_playing_info,
+                reactions=reactions,
+                my_reaction=my_reaction,
             )
         )
 

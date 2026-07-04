@@ -1,70 +1,72 @@
 """
 Эндпоинты авторизации.
 
-Флоу:
-1. Пользователь в Android-приложении получает токен Яндекс Музыки
-   (через Yandex OAuth или ввод токена вручную)
-2. Отправляет POST /auth/login с этим токеном
-3. Сервер проверяет токен через ЯМ API, создаёт/обновляет пользователя
-4. Возвращает наш JWT для дальнейших запросов
+Новый флоу (без YM-токена на сервере):
+1. Приложение на телефоне вызывает api.music.yandex.net/account/status ЛОКАЛЬНО
+2. Получает yandex_uid и display_name
+3. Отправляет POST /auth/login с {yandex_uid, display_name, device_token}
+4. Сервер создаёт/находит пользователя, возвращает JWT
+5. YM-токен НИКОГДА не покидает устройство пользователя
 """
 
+import hashlib
 import logging
+from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import settings
 from app.database import get_db
 from app.deps import create_access_token, get_current_user
-from app.models import NowPlaying, User
-from app.schemas import FcmTokenUpdate, LoginRequest, MessageResponse, NowPlayingInfo, TokenResponse, UserInfo
-from app.services.yandex_music import get_user_info
+from app.models import NowPlaying, Reaction, User
+from app.schemas import (
+    FcmTokenUpdate, LoginRequest, MessageResponse,
+    NowPlayingInfo, NowPlayingPushRequest, ReactionInfo, TokenResponse, UserInfo,
+)
+from app.models import Friendship
+from app.services import fcm
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/auth", tags=["auth"])
 
 
+def _hash_token(device_token: str) -> str:
+    return hashlib.sha256(device_token.encode()).hexdigest()
+
+
 @router.post("/login", response_model=TokenResponse)
 async def login(body: LoginRequest, db: AsyncSession = Depends(get_db)):
     """
-    Принимает токен Яндекс Музыки.
-    Возвращает JWT для авторизации в нашем API.
+    Регистрация / вход без передачи YM-токена.
+    Идентификатор пользователя — yandex_uid, полученный на устройстве.
     """
-    ym_info = await get_user_info(body.ym_token)
-    if not ym_info:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Не удалось проверить токен Яндекс Музыки. Проверь токен и попробуй снова.",
-        )
+    token_hash = _hash_token(body.device_token)
 
-    yandex_uid = ym_info["uid"]
-
-    # Найти или создать пользователя
-    result = await db.execute(select(User).where(User.yandex_uid == yandex_uid))
+    result = await db.execute(select(User).where(User.yandex_uid == body.yandex_uid))
     user = result.scalar_one_or_none()
 
     if user:
-        # Обновляем токен и данные профиля
-        user.ym_token = body.ym_token
-        user.login = ym_info.get("login")
-        user.display_name = ym_info.get("display_name")
-        user.avatar_url = ym_info.get("avatar_url")
-        logger.info(f"Пользователь вошёл: {yandex_uid} ({ym_info.get('login')})")
+        # Обновляем device_token и профиль (разрешаем смену устройства / переустановку)
+        user.device_token_hash = token_hash
+        if body.display_name:
+            user.display_name = body.display_name
+        if body.login:
+            user.login = body.login
+        logger.info(f"Вход: {body.yandex_uid} ({body.login})")
     else:
         user = User(
-            yandex_uid=yandex_uid,
-            login=ym_info.get("login"),
-            display_name=ym_info.get("display_name"),
-            avatar_url=ym_info.get("avatar_url"),
-            ym_token=body.ym_token,
+            yandex_uid=body.yandex_uid,
+            login=body.login,
+            display_name=body.display_name,
+            device_token_hash=token_hash,
         )
         db.add(user)
-        logger.info(f"Новый пользователь: {yandex_uid} ({ym_info.get('login')})")
+        logger.info(f"Новый пользователь: {body.yandex_uid} ({body.login})")
 
     await db.commit()
-
-    return TokenResponse(access_token=create_access_token(yandex_uid))
+    return TokenResponse(access_token=create_access_token(body.yandex_uid))
 
 
 @router.post("/fcm-token", response_model=MessageResponse)
@@ -73,10 +75,6 @@ async def update_fcm_token(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """
-    Обновить FCM-токен устройства.
-    Вызывается при каждом запуске приложения — токен может меняться.
-    """
     current_user.fcm_token = body.fcm_token
     await db.commit()
     return MessageResponse(message="FCM токен обновлён")
@@ -84,8 +82,81 @@ async def update_fcm_token(
 
 @router.get("/me", response_model=UserInfo)
 async def get_me(current_user: User = Depends(get_current_user)):
-    """Получить информацию о текущем пользователе."""
     return current_user
+
+
+@router.post("/me/now-playing", response_model=MessageResponse)
+async def push_now_playing(
+    body: NowPlayingPushRequest,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Устройство пушит текущий трек пользователя.
+    YM-токен на сервер не передаётся — только данные о треке.
+    При смене трека отправляет FCM подписчикам.
+    """
+    result = await db.execute(
+        select(NowPlaying).where(NowPlaying.user_id == current_user.id)
+    )
+    np = result.scalar_one_or_none()
+    now = datetime.now(timezone.utc)
+
+    track_changed = False
+
+    if np:
+        if body.track_id and np.track_id != body.track_id:
+            track_changed = True
+            np.played_at = now
+        elif not body.track_id:
+            np.played_at = None
+        np.track_id    = body.track_id
+        np.track_title = body.track_title
+        np.artist      = body.artist
+        np.album       = body.album
+        np.cover_url   = body.cover_url
+        np.duration_ms = body.duration_ms
+        np.pushed_at   = now
+    else:
+        np = NowPlaying(
+            user_id    = current_user.id,
+            track_id   = body.track_id,
+            track_title= body.track_title,
+            artist     = body.artist,
+            album      = body.album,
+            cover_url  = body.cover_url,
+            duration_ms= body.duration_ms,
+            played_at  = now if body.track_id else None,
+            pushed_at  = now,
+        )
+        db.add(np)
+        track_changed = bool(body.track_id)
+
+    await db.commit()
+
+    # FCM уведомление подписчикам при смене трека
+    if track_changed and body.track_id:
+        try:
+            followers_result = await db.execute(
+                select(User)
+                .join(Friendship, Friendship.user_id == User.id)
+                .where(Friendship.friend_id == current_user.id)
+                .where(User.fcm_token.isnot(None))
+            )
+            followers = followers_result.scalars().all()
+            tokens = [f.fcm_token for f in followers if f.fcm_token]
+            if tokens:
+                await fcm.send_widget_updates_batch(
+                    tokens=tokens,
+                    friend_uid=current_user.yandex_uid,
+                    track_title=body.track_title or "",
+                    artist=body.artist or "",
+                    cover_url=body.cover_url,
+                )
+        except Exception as e:
+            logger.warning(f"FCM ошибка: {e}")
+
+    return MessageResponse(message="ok")
 
 
 @router.get("/me/now-playing", response_model=NowPlayingInfo | None)
@@ -94,9 +165,6 @@ async def get_me_now_playing(
     db: AsyncSession = Depends(get_db),
 ):
     """Что сейчас играет у самого пользователя."""
-    from datetime import datetime, timezone
-    from app.config import settings
-
     result = await db.execute(
         select(NowPlaying).where(NowPlaying.user_id == current_user.id)
     )
@@ -109,19 +177,42 @@ async def get_me_now_playing(
     if played_at and played_at.tzinfo is None:
         played_at = played_at.replace(tzinfo=timezone.utc)
 
+    pushed_at = np.pushed_at
+    if pushed_at and pushed_at.tzinfo is None:
+        pushed_at = pushed_at.replace(tzinfo=timezone.utc)
+
     now = datetime.now(timezone.utc)
+    # Онлайн = пушили в последние ONLINE_THRESHOLD_SECONDS секунд
     is_online = (
-        played_at is not None
-        and (now - played_at).total_seconds() <= settings.ONLINE_THRESHOLD_SECONDS
+        pushed_at is not None
+        and (now - pushed_at).total_seconds() <= settings.ONLINE_THRESHOLD_SECONDS
     )
 
+    rx_result = await db.execute(
+        select(Reaction, User)
+        .join(User, User.id == Reaction.sender_id)
+        .where(
+            Reaction.receiver_id == current_user.id,
+            Reaction.track_id == np.track_id,
+        )
+    )
+    reactions = [
+        ReactionInfo(
+            emoji=r.emoji,
+            sender_yandex_uid=u.yandex_uid,
+            sender_display_name=u.display_name,
+        )
+        for r, u in rx_result.all()
+    ]
+
     return NowPlayingInfo(
-        track_id=np.track_id,
-        track_title=np.track_title,
-        artist=np.artist,
-        album=np.album,
-        cover_url=np.cover_url,
-        duration_ms=np.duration_ms,
-        played_at=played_at,
-        is_online=is_online,
+        track_id   = np.track_id,
+        track_title= np.track_title,
+        artist     = np.artist,
+        album      = np.album,
+        cover_url  = np.cover_url,
+        duration_ms= np.duration_ms,
+        played_at  = played_at,
+        is_online  = is_online,
+        reactions  = reactions,
     )
