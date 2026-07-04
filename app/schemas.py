@@ -85,6 +85,7 @@ class NowPlayingInfo(BaseModel):
 class AddFriendRequest(BaseModel):
     yandex_uid: Optional[str] = None
     login: Optional[str] = None
+    display_name: Optional[str] = None
 
 
 class FriendNowPlaying(BaseModel):

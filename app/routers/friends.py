@@ -61,10 +61,14 @@ async def add_friend(
         # создаём placeholder, который заполнится когда друг войдёт сам.
         if not body.yandex_uid:
             raise HTTPException(status_code=400, detail="Для предварительного добавления нужен yandex_uid")
-        friend = User(yandex_uid=body.yandex_uid, login=body.login)
+        friend = User(
+            yandex_uid   = body.yandex_uid,
+            login        = body.login,
+            display_name = body.display_name,
+        )
         db.add(friend)
         await db.flush()  # получаем friend.id до commit
-        logger.info(f"Создан placeholder-пользователь {body.yandex_uid} администратором {current_user.yandex_uid}")
+        logger.info(f"Создан placeholder-пользователь {body.yandex_uid} ({body.display_name}) администратором {current_user.yandex_uid}")
 
     if friend.id == current_user.id:
         raise HTTPException(status_code=400, detail="Нельзя добавить себя в друзья")
