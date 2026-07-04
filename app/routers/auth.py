@@ -28,8 +28,8 @@ from app.schemas import (
 )
 from app.services import fcm
 
-YANDEX_CLIENT_ID     = "23cabbbdc6cd418abb4b39c32c41195d"
-YANDEX_CLIENT_SECRET = "53bc75238f0a4abe967eac7447b21f18"
+def _ym_client_id()     -> str: return settings.YANDEX_CLIENT_ID
+def _ym_client_secret() -> str: return settings.YANDEX_CLIENT_SECRET
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -43,7 +43,7 @@ async def device_flow_start():
     async with httpx.AsyncClient(timeout=15) as client:
         resp = await client.post(
             "https://oauth.yandex.ru/device/code",
-            data={"client_id": YANDEX_CLIENT_ID, "client_secret": YANDEX_CLIENT_SECRET},
+            data={"client_id": _ym_client_id(), "client_secret": _ym_client_secret()},
         )
     if not resp.is_success:
         raise HTTPException(status_code=502, detail=f"Yandex OAuth error: {resp.text}")
@@ -59,8 +59,8 @@ async def device_flow_poll(body: DeviceFlowPollRequest):
             data={
                 "grant_type": "device_code",
                 "device_code": body.device_code,
-                "client_id": YANDEX_CLIENT_ID,
-                "client_secret": YANDEX_CLIENT_SECRET,
+                "client_id": _ym_client_id(),
+                "client_secret": _ym_client_secret(),
             },
         )
     # Возвращаем JSON как есть — клиент сам разберёт access_token vs error

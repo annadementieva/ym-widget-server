@@ -9,6 +9,10 @@ class Settings(BaseSettings):
     POLLING_INTERVAL_SECONDS: int = 60
     ONLINE_THRESHOLD_SECONDS: int = 300  # 5 минут
 
+    # Яндекс OAuth — credentials зарегистрированного приложения
+    YANDEX_CLIENT_ID:     str = ""
+    YANDEX_CLIENT_SECRET: str = ""
+
     # Uid-ы, которым разрешено добавлять друзей даже если те ещё не установили приложение.
     # Задаётся в Railway как ADMIN_YANDEX_UIDS=123456789,987654321
     ADMIN_YANDEX_UIDS: str = ""
