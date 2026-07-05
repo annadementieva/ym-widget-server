@@ -5,6 +5,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.database import init_db
 from app.routers import auth, friends, reactions
+from app.routers import invite
 
 logging.basicConfig(
     level=logging.INFO,
@@ -27,6 +28,7 @@ app.add_middleware(
 app.include_router(auth.router)
 app.include_router(friends.router)
 app.include_router(reactions.router)
+app.include_router(invite.router)
 
 
 @app.on_event("startup")
