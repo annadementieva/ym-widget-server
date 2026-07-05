@@ -98,6 +98,56 @@ async def add_friend(
     return MessageResponse(message=f"Друг {friend.display_name or friend.login} добавлен")
 
 
+@router.post("/accept-invite", response_model=MessageResponse)
+async def accept_invite(
+    body: AddFriendRequest,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Принять инвайт-ссылку: добавляем друг друга взаимно.
+    body.yandex_uid — uid того, кто прислал ссылку.
+    """
+    if not body.yandex_uid:
+        raise HTTPException(status_code=400, detail="Нужен yandex_uid отправителя")
+
+    result = await db.execute(select(User).where(User.yandex_uid == body.yandex_uid))
+    inviter = result.scalar_one_or_none()
+
+    if not inviter:
+        raise HTTPException(status_code=404, detail="Пользователь не найден. Попроси друга установить приложение.")
+    if inviter.id == current_user.id:
+        raise HTTPException(status_code=400, detail="Нельзя добавить себя")
+
+    # 1. Текущий пользователь → отправитель
+    ex1 = await db.execute(
+        select(Friendship).where(
+            Friendship.user_id == current_user.id,
+            Friendship.friend_id == inviter.id,
+        )
+    )
+    if not ex1.scalar_one_or_none():
+        cnt1 = await db.execute(select(Friendship).where(Friendship.user_id == current_user.id))
+        if len(cnt1.scalars().all()) < 9:
+            db.add(Friendship(user_id=current_user.id, friend_id=inviter.id))
+
+    # 2. Отправитель → текущий пользователь (взаимно)
+    ex2 = await db.execute(
+        select(Friendship).where(
+            Friendship.user_id == inviter.id,
+            Friendship.friend_id == current_user.id,
+        )
+    )
+    if not ex2.scalar_one_or_none():
+        cnt2 = await db.execute(select(Friendship).where(Friendship.user_id == inviter.id))
+        if len(cnt2.scalars().all()) < 9:
+            db.add(Friendship(user_id=inviter.id, friend_id=current_user.id))
+
+    await db.commit()
+    logger.info(f"Инвайт принят: {current_user.yandex_uid} ↔ {inviter.yandex_uid}")
+    return MessageResponse(message=f"Вы добавили друг друга с {inviter.display_name or inviter.login}")
+
+
 @router.delete("/{yandex_uid}", response_model=MessageResponse)
 async def remove_friend(
     yandex_uid: str,
