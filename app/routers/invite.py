@@ -66,7 +66,7 @@ async def invite_page(yandex_uid: str, name: str | None = None):
     <h1>{safe_name} зовёт тебя<br>в my friends</h1>
     <p>Следите за музыкой друзей в реальном времени прямо с главного экрана.</p>
     <a class="btn"
-       href="https://ym-widget-server-production.up.railway.app/invite/{yandex_uid}{'?name=' + name if name else ''}">
+       href="ymwidget://invite?uid={yandex_uid}{'&name=' + name if name else ''}">
       Открыть приложение
     </a>
     <div class="hint">Если приложение не открылось — установи его и попроси {safe_name} прислать ссылку снова.</div>
