@@ -57,6 +57,7 @@ class NowPlaying(Base):
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), unique=True)
 
     track_id: Mapped[str] = mapped_column(String(64), nullable=True)
+    album_id: Mapped[str] = mapped_column(String(64), nullable=True)
     track_title: Mapped[str] = mapped_column(String(512), nullable=True)
     artist: Mapped[str] = mapped_column(String(512), nullable=True)
     album: Mapped[str] = mapped_column(String(512), nullable=True)

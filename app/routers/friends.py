@@ -232,6 +232,7 @@ async def get_friends_now(
 
             now_playing_info = NowPlayingInfo(
                 track_id=np.track_id,
+                album_id=np.album_id,
                 track_title=np.track_title,
                 artist=np.artist,
                 album=np.album,

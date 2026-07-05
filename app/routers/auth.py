@@ -148,6 +148,7 @@ async def push_now_playing(
         elif not body.track_id:
             np.played_at = None
         np.track_id    = body.track_id
+        np.album_id    = body.album_id
         np.track_title = body.track_title
         np.artist      = body.artist
         np.album       = body.album
@@ -158,6 +159,7 @@ async def push_now_playing(
         np = NowPlaying(
             user_id    = current_user.id,
             track_id   = body.track_id,
+            album_id   = body.album_id,
             track_title= body.track_title,
             artist     = body.artist,
             album      = body.album,
@@ -244,6 +246,7 @@ async def get_me_now_playing(
 
     return NowPlayingInfo(
         track_id   = np.track_id,
+        album_id   = np.album_id,
         track_title= np.track_title,
         artist     = np.artist,
         album      = np.album,

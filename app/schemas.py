@@ -61,6 +61,7 @@ class ReactRequest(BaseModel):
 class NowPlayingPushRequest(BaseModel):
     """Устройство пушит текущий трек — YM-токен на сервер не уходит."""
     track_id: Optional[str] = None
+    album_id: Optional[str] = None
     track_title: Optional[str] = None
     artist: Optional[str] = None
     album: Optional[str] = None
@@ -71,6 +72,7 @@ class NowPlayingPushRequest(BaseModel):
 
 class NowPlayingInfo(BaseModel):
     track_id: Optional[str]
+    album_id: Optional[str] = None
     track_title: Optional[str]
     artist: Optional[str]
     album: Optional[str]
