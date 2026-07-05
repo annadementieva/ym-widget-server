@@ -44,10 +44,17 @@ class Base(DeclarativeBase):
 
 
 async def init_db() -> None:
-    """Создать все таблицы при старте."""
+    """Создать все таблицы при старте и применить необходимые миграции."""
     from app import models  # noqa: F401 — импорт нужен чтобы Base увидел модели
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+        # Миграция: добавить album_id если колонка ещё не существует
+        if not _is_sqlite:
+            await conn.execute(
+                __import__("sqlalchemy").text(
+                    "ALTER TABLE now_playing ADD COLUMN IF NOT EXISTS album_id VARCHAR(64)"
+                )
+            )
 
 
 async def get_db() -> AsyncSession:
